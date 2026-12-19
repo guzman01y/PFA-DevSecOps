@@ -51,3 +51,60 @@ jobs:
         if: always()
         run: docker compose down
 
+
+  security:
+    name: Source Code Security
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install security tools
+        run: pip install -r requirements-dev.txt
+
+      - name: Create reports directory
+        run: mkdir -p reports
+
+      - name: Gitleaks - Secrets Scan
+        id: gitleaks
+        continue-on-error: true
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --redact --report-format json --report-path /repo/reports/gitleaks.json
+
+      - name: Bandit - SAST
+        id: bandit
+        continue-on-error: true
+        run: |
+          bandit -r app -f json -o reports/bandit.json --exit-zero
+          python -c 'import json,sys; d=json.load(open("reports/bandit.json")); v=[x for x in d["results"] if x["issue_severity"]=="HIGH"]; print("High severity findings:",len(v)); sys.exit(1 if v or d.get("errors") else 0)'
+
+      - name: Trivy - SCA
+        id: trivy
+        continue-on-error: true
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/aquasecurity/trivy:0.77.0 fs --scanners vuln --skip-dirs /repo/.git --skip-dirs /repo/reports --format json --output /repo/reports/trivy-sca.json /repo
+          python -c 'import json,sys; d=json.load(open("reports/trivy-sca.json")); v=[x for r in d.get("Results",[]) for x in r.get("Vulnerabilities",[]) if x.get("Severity") in ("HIGH","CRITICAL")]; print("High/Critical findings:",len(v)); sys.exit(1 if v else 0)'
+
+      - name: Upload security reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-reports
+          path: reports/
+
+      - name: Security Quality Gate
+        if: always()
+        run: |
+          test "${{ steps.gitleaks.outcome }}" = "success"
+          test "${{ steps.bandit.outcome }}" = "success"
+          test "${{ steps.trivy.outcome }}" = "success"
+          echo "Security quality gate PASSED"
