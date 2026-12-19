@@ -38,10 +38,10 @@ jobs:
         run: docker compose build
 
       - name: Start application
-        run: docker compose up -d
+        run: docker compose up -d --wait --wait-timeout 120
 
       - name: Health check
-        run: curl --fail --retry 15 --retry-connrefused --retry-delay 2 http://localhost:8080/health
+        run: curl --fail --retry 15 --retry-all-errors --retry-delay 2 http://localhost:8080/health
 
       - name: Show logs on failure
         if: failure()
@@ -50,3 +50,4 @@ jobs:
       - name: Cleanup
         if: always()
         run: docker compose down
+
