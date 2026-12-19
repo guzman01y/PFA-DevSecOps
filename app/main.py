@@ -1,8 +1,9 @@
 import os
 import sqlite3
-from pathlib import Path
 from contextlib import closing
-from flask import Flask, render_template, request, jsonify, redirect
+from pathlib import Path
+
+from flask import Flask, jsonify, redirect, render_template, request
 
 app = Flask(__name__)
 app.config["DATABASE_PATH"] = os.getenv("DATABASE_PATH", "data/tasks.db")
