@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>DevSecOps Task Manager</title>
+<style>
+body {background:#0f172a;color:#fff;font-family:Arial;max-width:750px;margin:80px auto;padding:20px}
+main {background:#1e293b;padding:30px;border-radius:12px}
+h1 {color:#38bdf8}
+input,button {padding:12px;border:0;border-radius:6px}
+input {width:65%}
+button {background:#38bdf8;cursor:pointer}
+li {padding:12px;margin:10px 0;background:#334155;border-radius:6px}
+a {color:#38bdf8}
+</style>
+</head>
+<body>
+<main>
+<h1>DevSecOps Task Manager</h1>
+<p>Application de demonstration CI/CD</p>
+<form action="/tasks" method="post">
+<input name="title" placeholder="Nouvelle tache" maxlength="200" required>
+<button>Ajouter</button>
+</form>
+<ul>
+{% for task in tasks %}
+<li>{{ task["title"] }}</li>
+{% endfor %}
+</ul>
+<a href="/api/tasks">API REST</a> |
+<a href="/health">Health Check</a>
+</main>
+</body>
+</html>
