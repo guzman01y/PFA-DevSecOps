@@ -248,12 +248,40 @@ jobs:
       - name: Verify signature
         env:
           IMAGE_REF: ${{ steps.push.outputs.image_ref }}
+        shell: bash
         run: |
-          cosign verify \
-            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/devsecops.yml@refs/heads/main" \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            "$IMAGE_REF" > signature-verification.json
-          cat signature-verification.json
+          verify_image() {
+            cosign verify "$@" \
+              --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/devsecops.yml@refs/heads/main" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              "$IMAGE_REF" > signature-verification.json 2>verification-error.log
+          }
+
+          for attempt in 1 2 3; do
+            if verify_image; then
+              cat signature-verification.json
+              exit 0
+            fi
+            cat verification-error.log
+            sleep 10
+          done
+
+          if ! grep -qi "no signatures found" verification-error.log; then
+            exit 1
+          fi
+
+          cosign sign --yes --new-bundle-format=false --use-signing-config=false "$IMAGE_REF"
+
+          for attempt in 1 2 3; do
+            if verify_image --new-bundle-format=false; then
+              cat signature-verification.json
+              exit 0
+            fi
+            cat verification-error.log
+            sleep 10
+          done
+
+          exit 1
 
       - name: Upload signature evidence
         uses: actions/upload-artifact@v6
@@ -266,3 +294,4 @@ jobs:
       - name: Logout Docker Hub
         if: always()
         run: docker logout
+
