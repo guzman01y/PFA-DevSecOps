@@ -307,8 +307,6 @@ jobs:
       contents: read
 
     env:
-      IMAGE_REF: ${{ needs.publish.outputs.image_ref }}
-      APP_IMAGE: ${{ needs.publish.outputs.image_ref }}
       APP_PORT: "8081"
 
     steps:
@@ -336,6 +334,24 @@ jobs:
 
       - name: Install Cosign
         uses: sigstore/cosign-installer@v4.1.4
+
+      - name: Download signature evidence
+        uses: actions/download-artifact@v6
+        with:
+          name: signature-evidence
+          path: staging-evidence
+
+      - name: Load immutable image reference
+        run: |
+          FILE=$(find staging-evidence -type f -name image-ref.txt)
+          test -f "$FILE"
+          REF=$(cat "$FILE")
+
+          [[ "$REF" =~ ^((docker\.io|index\.docker\.io|registry-1\.docker\.io)/)?guzman57/pfa-devsecops@sha256:[a-f0-9]{64}$ ]]
+
+          echo "IMAGE_REF=$REF" >> "$GITHUB_ENV"
+          echo "APP_IMAGE=$REF" >> "$GITHUB_ENV"
+          echo "Immutable image reference loaded successfully"
 
       - name: Verify image signature before deployment
         run: |
@@ -409,8 +425,9 @@ jobs:
       - name: Cleanup staging
         if: always()
         run: |
-          docker compose -p pfa-staging -f docker-compose.deploy.yml down -v
+          if [ -n "${APP_IMAGE:-}" ]; then docker compose -p pfa-staging -f docker-compose.deploy.yml down -v; fi
 
       - name: Logout Docker Hub
         if: always()
         run: docker logout
+
