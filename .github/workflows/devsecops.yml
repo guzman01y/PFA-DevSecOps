@@ -175,3 +175,94 @@ jobs:
           test "${{ steps.image_scan.outcome }}" = "success"
           test "${{ steps.sbom.outcome }}" = "success"
           echo "Container Quality Gate PASSED"
+
+      - name: Calculate scanned image checksum
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          cd /tmp
+          sha256sum pfa-image.tar > pfa-image.sha256
+
+      - name: Upload validated image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v6
+        with:
+          name: validated-image
+          retention-days: 1
+          path: |
+            /tmp/pfa-image.tar
+            /tmp/pfa-image.sha256
+
+  publish:
+    name: Publish and Sign Image
+    needs: [container_security]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      id-token: write
+
+    outputs:
+      image_ref: ${{ steps.push.outputs.image_ref }}
+
+    steps:
+      - name: Download scanned image
+        uses: actions/download-artifact@v6
+        with:
+          name: validated-image
+          path: /tmp/scanned-image
+
+      - name: Verify image integrity
+        run: |
+          cd /tmp/scanned-image
+          sha256sum -c pfa-image.sha256
+          docker load -i pfa-image.tar
+
+      - name: Login Docker Hub
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin
+
+      - name: Push validated image
+        id: push
+        shell: bash
+        run: |
+          tag="guzman57/pfa-devsecops:$GITHUB_SHA"
+          docker tag pfa-devsecops:local "$tag"
+          docker push "$tag"
+          digest=$(docker image inspect "$tag" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -E '(^|/)guzman57/pfa-devsecops@sha256:' | head -n 1)
+          test -n "$digest"
+          echo "image_ref=$digest" >> "$GITHUB_OUTPUT"
+          echo "$digest" > image-ref.txt
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v4.1.4
+
+      - name: Sign Docker image
+        env:
+          IMAGE_REF: ${{ steps.push.outputs.image_ref }}
+        run: cosign sign --yes "$IMAGE_REF"
+
+      - name: Verify signature
+        env:
+          IMAGE_REF: ${{ steps.push.outputs.image_ref }}
+        run: |
+          cosign verify \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/devsecops.yml@refs/heads/main" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "$IMAGE_REF" > signature-verification.json
+          cat signature-verification.json
+
+      - name: Upload signature evidence
+        uses: actions/upload-artifact@v6
+        with:
+          name: signature-evidence
+          path: |
+            image-ref.txt
+            signature-verification.json
+
+      - name: Logout Docker Hub
+        if: always()
+        run: docker logout
