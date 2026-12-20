@@ -295,3 +295,122 @@ jobs:
         if: always()
         run: docker logout
 
+
+  staging:
+    name: Staging Deployment and DAST
+    needs: [publish]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    permissions:
+      contents: read
+
+    env:
+      IMAGE_REF: ${{ needs.publish.outputs.image_ref }}
+      APP_IMAGE: ${{ needs.publish.outputs.image_ref }}
+      APP_PORT: "8081"
+
+    steps:
+      - name: Checkout deployment code
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Ansible
+        run: |
+          pip install ansible-core
+          ansible-galaxy collection install community.docker:5.4.1
+
+      - name: Login Docker Hub
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v4.1.4
+
+      - name: Verify image signature before deployment
+        run: |
+          identity="https://github.com/$GITHUB_REPOSITORY/.github/workflows/devsecops.yml@refs/heads/main"
+          issuer="https://token.actions.githubusercontent.com"
+
+          cosign verify \
+            --certificate-identity "$identity" \
+            --certificate-oidc-issuer "$issuer" \
+            "$IMAGE_REF" || \
+          cosign verify \
+            --new-bundle-format=false \
+            --certificate-identity "$identity" \
+            --certificate-oidc-issuer "$issuer" \
+            "$IMAGE_REF"
+
+      - name: Deploy staging with Ansible
+        run: |
+          ansible-playbook -i localhost, infrastructure/deploy.yml \
+            -e "app_image=$IMAGE_REF deployment_name=pfa-staging app_port=8081"
+
+      - name: Test staging application
+        run: |
+          curl --fail http://127.0.0.1:8081/health
+          curl --fail http://127.0.0.1:8081/api/tasks
+          docker compose -p pfa-staging -f docker-compose.deploy.yml ps
+
+      - name: OWASP ZAP - DAST
+        id: dast
+        continue-on-error: true
+        run: |
+          mkdir -p reports
+          chmod a+w reports
+
+          set +e
+          docker run --rm \
+            --network pfa-staging_default \
+            -v "$PWD/reports:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-full-scan.py \
+            -t http://web:8000 \
+            -m 1 \
+            -r zap-report.html \
+            -J zap-report.json \
+            -w zap-report.md \
+            -z "-config scanner.maxScanDurationInMins=3"
+
+          rc=$?
+          set -e
+
+          echo "ZAP exit code: $rc"
+          if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then
+            exit 1
+          fi
+
+          python -c 'import json,sys; d=json.load(open("reports/zap-report.json")); sites=d["site"]; assert sites,"No scan results"; alerts=[a for s in sites for a in s["alerts"]]; high=[a for a in alerts if int(a["riskcode"])>=3]; print("Total alerts:",len(alerts)); print("High findings:",len(high)); sys.exit(1 if high else 0)'
+
+      - name: Upload DAST reports
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: dast-reports
+          path: reports/
+
+      - name: DAST Quality Gate
+        if: always()
+        run: |
+          test "${{ steps.dast.outcome }}" = "success"
+          echo "DAST Quality Gate PASSED"
+
+      - name: Cleanup staging
+        if: always()
+        run: |
+          docker compose -p pfa-staging -f docker-compose.deploy.yml down -v
+
+      - name: Logout Docker Hub
+        if: always()
+        run: docker logout
