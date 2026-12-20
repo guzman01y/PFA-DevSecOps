@@ -1,0 +1,38 @@
+- name: Deploy secure application
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
+    - name: Require immutable image digest
+      ansible.builtin.assert:
+        that:
+          - app_image is match('^.+@sha256:[0-9a-f]{64}$')
+
+    - name: Check registry availability
+      ansible.builtin.uri:
+        url: https://registry-1.docker.io/v2/
+        validate_certs: true
+        status_code: [200, 401]
+
+    - name: Deploy application
+      block:
+        - name: Start Docker Compose
+          community.docker.docker_compose_v2:
+            project_src: "{{ playbook_dir }}/.."
+            project_name: "{{ deployment_name }}"
+            files:
+              - docker-compose.deploy.yml
+            state: present
+            build: never
+            pull: always
+            wait: true
+            wait_timeout: 120
+          environment:
+            APP_IMAGE: "{{ app_image }}"
+            APP_PORT: "{{ app_port | string }}"
+
+      rescue:
+        - name: Report deployment failure
+          ansible.builtin.fail:
+            msg: Deployment failed

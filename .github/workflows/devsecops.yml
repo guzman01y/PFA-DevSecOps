@@ -108,3 +108,70 @@ jobs:
           test "${{ steps.bandit.outcome }}" = "success"
           test "${{ steps.trivy.outcome }}" = "success"
           echo "Security quality gate PASSED"
+
+  container_security:
+    name: Container and Infrastructure Security
+    needs: [ci, security]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Checkov
+        run: pip install checkov
+
+      - name: Create reports
+        run: mkdir -p reports
+
+      - name: Checkov - Dockerfile
+        id: dockerfile
+        continue-on-error: true
+        run: checkov -f Dockerfile --framework dockerfile -o json > reports/checkov-dockerfile.json
+
+      - name: Checkov - Ansible IaC
+        id: iac
+        continue-on-error: true
+        run: checkov -d infrastructure --framework ansible -o json > reports/checkov-iac.json
+
+      - name: Build container image
+        run: docker build -t pfa-devsecops:local .
+
+      - name: Export image
+        run: docker save pfa-devsecops:local -o /tmp/pfa-image.tar
+
+      - name: Trivy - Container Scan
+        id: image_scan
+        continue-on-error: true
+        run: |
+          docker run --rm -v /tmp/pfa-image.tar:/image.tar:ro -v "$PWD/reports:/reports" ghcr.io/aquasecurity/trivy:0.77.0 image --input /image.tar --scanners vuln,license --format json --output /reports/trivy-image.json
+          python -c 'import json,sys; d=json.load(open("reports/trivy-image.json")); v=[x for r in d.get("Results",[]) for x in r.get("Vulnerabilities",[]) if x.get("Severity") in ("HIGH","CRITICAL")]; print("High/Critical findings:",len(v)); print("\n".join("{} {} {}".format(x.get("VulnerabilityID"),x.get("PkgName"),x.get("FixedVersion")) for x in v)); sys.exit(1 if v else 0)'
+
+      - name: Generate SBOM CycloneDX
+        id: sbom
+        continue-on-error: true
+        run: |
+          docker run --rm -v /tmp/pfa-image.tar:/image.tar:ro -v "$PWD/reports:/reports" ghcr.io/aquasecurity/trivy:0.77.0 image --input /image.tar --format cyclonedx --output /reports/sbom.cdx.json
+
+      - name: Upload container security reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: container-security-reports
+          path: reports/
+
+      - name: Container Quality Gate
+        if: always()
+        run: |
+          test "${{ steps.dockerfile.outcome }}" = "success"
+          test "${{ steps.iac.outcome }}" = "success"
+          test "${{ steps.image_scan.outcome }}" = "success"
+          test "${{ steps.sbom.outcome }}" = "success"
+          echo "Container Quality Gate PASSED"
