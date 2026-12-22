@@ -1,0 +1,8 @@
+body {background:#0f172a;color:#fff;font-family:Arial;max-width:750px;margin:80px auto;padding:20px}
+main {background:#1e293b;padding:30px;border-radius:12px}
+h1 {color:#38bdf8}
+input,button {padding:12px;border:0;border-radius:6px}
+input {width:65%}
+button {background:#38bdf8;cursor:pointer}
+li {padding:12px;margin:10px 0;background:#334155;border-radius:6px}
+a {color:#38bdf8}
