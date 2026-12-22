@@ -1,0 +1,19 @@
+services:
+  web:
+    image: ${APP_IMAGE:?Image required}
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:8000"
+    environment:
+      DATABASE_PATH: /app/data/tasks.db
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    volumes:
+      - app_data:/app/data
+
+volumes:
+  app_data:
